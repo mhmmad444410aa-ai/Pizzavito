@@ -1,0 +1,61 @@
+name: Pizzavito Uptodown screenshots
+'on':
+  push:
+    branches:
+    - codex/uptodown-screenshots-20261211
+    paths:
+    - .github/workflows/store-screenshots.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  capture:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+    - uses: actions/checkout@v4
+    - name: Install matching Godot and software rendering
+      shell: bash
+      run: 'set -euo pipefail
+
+        sudo apt-get update -qq
+
+        sudo apt-get install -y xvfb libgl1-mesa-dri libglx-mesa0
+
+        curl -fsSL --retry 3 https://github.com/godotengine/godot-builds/releases/download/4.5.1-stable/Godot_v4.5.1-stable_linux.x86_64.zip -o "$RUNNER_TEMP/godot.zip"
+
+        unzip -q "$RUNNER_TEMP/godot.zip" -d "$RUNNER_TEMP/godot"
+
+        sudo install "$RUNNER_TEMP/godot/Godot_v4.5.1-stable_linux.x86_64" /usr/local/bin/godot
+
+        godot --version'
+    - name: Fetch the same assets used by release 2.4.0
+      shell: bash
+      run: 'set -euo pipefail
+
+        mkdir -p build
+
+        python3 -u tools/fetch_assets.py 2>&1 | tee build/assets.log
+
+        python3 -u tools/fetch_visuals.py 2>&1 | tee build/visuals.log
+
+        python3 tools/generate_art.py
+
+        printf ''%s\n'' ''Base game commit: 3f392ee15981773347d699dbd62bef3acacb5ff0'' > build/source-provenance.txt'
+    - name: Capture actual English game screens
+      working-directory: .
+      shell: bash
+      run: "set -euo pipefail\nmkdir -p tools build\ncat > tools/store_capture.gd <<'GDSCRIPT'\nextends SceneTree\n\nconst OUTPUT = \"res://build/store-screenshots/\"\nvar game: Node\n\nfunc _initialize() -> void:\n\t_capture.call_deferred()\n\nfunc shot(filename: String) -> void:\n\tawait create_timer(1.5).timeout\n\tawait RenderingServer.frame_post_draw\n\tvar picture: Image = root.get_texture().get_image()\n\tassert(picture.get_width() == 1280 and picture.get_height() == 720)\n\tassert(picture.save_png(OUTPUT + filename) == OK)\n\tprint(\"CAPTURE_OK \", filename)\n\nfunc _capture() -> void:\n\tDirAccess.make_dir_recursive_absolute(OUTPUT)\n\troot.size = Vector2i(1280, 720)\n\troot.content_scale_size = Vector2i(1280, 720)\n\troot.content_scale_mode = Window.CONTENT_SCALE_MODE_CANVAS_ITEMS\n\tvar scene: PackedScene = load(\"res://rebuild/main.tscn\")\n\tgame = scene.instantiate()\n\troot.add_child(game)\n\tcurrent_scene = game\n\tawait process_frame\n\tgame.set(\"lang\", 0)\n\tgame.call(\"\
+        go\", \"home\")\n\tawait shot(\"01-main-menu.png\")\n\tgame.call(\"go\", \"book\")\n\tawait shot(\"02-recipe-book.png\")\n\tgame.call(\"start_recipe\", 0, false)\n\tawait shot(\"03-shape-the-dough.png\")\n\tfor i in range(3):\n\t\tgame.call(\"assist_step\")\n\tgame.call(\"advance\")\n\tassert(game.get(\"phase\") == 1)\n\tfor i in range(180):\n\t\tgame.call(\"assist_step\")\n\tgame.call(\"advance\")\n\tassert(game.get(\"phase\") == 2)\n\tvar recipes: Array = game.get(\"book\")\n\tvar first_recipe: Dictionary = recipes[0]\n\tfor key in first_recipe[\"ingredients\"]:\n\t\tgame.set(\"selected\", str(key))\n\t\tfor i in range(25):\n\t\t\tgame.call(\"assist_step\")\n\tawait shot(\"04-add-the-toppings.png\")\n\tprint(\"UPTODOWN_SCREENSHOTS_OK\")\n\tquit()\nGDSCRIPT\ngodot --headless --editor --import --path . --quit 2>&1 | tee build/store-import.log\nif grep -E 'SCRIPT ERROR|Parse Error|^ERROR:' build/store-import.log; then exit 1; fi\nxvfb-run -a -s '-screen 0 1280x720x24' env LIBGL_ALWAYS_SOFTWARE=1\
+        \ XDG_DATA_HOME=\"$RUNNER_TEMP/store-capture-saves\" timeout 90 godot --path . --rendering-method gl_compatibility --rendering-driver opengl3 --audio-driver Dummy --resolution 1280x720 --script res://tools/store_capture.gd 2>&1 | tee build/store-capture.log\ngrep -q UPTODOWN_SCREENSHOTS_OK build/store-capture.log\nif grep -E 'SCRIPT ERROR|Parse Error|^ERROR:' build/store-capture.log; then exit 1; fi\nsha256sum build/store-screenshots/*.png > build/store-screenshots/SHA256SUMS.txt"
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: pizzavito-uptodown-screenshots
+        path: './build/store-screenshots/
+
+          ./build/store-*.log
+
+          ./build/source-provenance.txt'
+        if-no-files-found: error
+        retention-days: 30
